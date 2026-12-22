@@ -12,6 +12,7 @@ def load_sales():
 
 
 sales = load_sales()
+store_info = pd.read_csv("data/gull_grind_stores.csv")
 
 st.title("Gull & Grind sales dashboard")
 # --- Sidebar controls ---
@@ -49,4 +50,83 @@ chosen = sales.loc[
     sales["store_name"].isin(stores) & sales["date"].between(start, end)
 ]
 
-st.metric(measure, f"{chosen[column].sum():,.0f}")
+# --- The same stores and dates, one year earlier ---
+one_year = pd.DateOffset(years=1)
+year_before = sales.loc[
+    sales["store_name"].isin(stores)
+    & sales["date"].between(start - one_year, end - one_year)
+]
+
+
+def summarise(days):
+    """The four headline numbers, using open days with recorded sales."""
+    days = days.loc[(days["open"] == 1) & days["total_sales"].notna()]
+    if days.empty:
+        return None
+    total = days["total_sales"].sum()
+    customers = days["customers"].sum()
+    hours = days["staff_hours"].sum()
+    return {
+        "Total sales ($)": round(total),
+        "Customers": round(customers),
+        "Sales per customer ($)": round(total / customers, 2),
+        "Customers per staff hour": round(customers / hours, 1),
+    }
+
+
+# --- Tabs ---
+overview, trends, patterns, weather, efficiency, forecast, about = st.tabs([
+    "Overview", "Trends", "Busy and quiet times", "Weather",
+    "Efficiency", "2026 forecast", "About the data",
+])
+
+with overview:
+    st.header("How are the stores doing?")
+    now = summarise(chosen)
+    before = summarise(year_before)
+
+    if now is None:
+        st.info("The chosen stores were closed on all of these dates.")
+    else:
+        boxes = st.columns(4)
+        for box, name in zip(boxes, now):
+            if before is None:
+                box.metric(name, f"{now[name]:,}")
+            else:
+                change = (now[name] / before[name] - 1) * 100
+                box.metric(name, f"{now[name]:,}", f"{change:+.1f}% vs a year earlier")
+        if before is None:
+            st.caption("There are no sales a year earlier to compare with.")
+
+
+    # Niagara Falls opened on 17 May 2024, so it had no full year to compare with.
+    falls = "Niagara Falls Clifton Hill"
+    falls_opened = pd.Timestamp("2024-05-17")
+    if falls in stores and before is not None and start - one_year < falls_opened:
+        st.info(
+            f"{falls} only opened on 17 May 2024, so it was not open for the whole "
+            "year-earlier period. The changes above look stronger than they really are."
+        )
+
+    # Total for each store, now and a year earlier
+    st.subheader(f"{measure} by store")
+    by_store = pd.DataFrame({
+        "A year earlier": year_before.groupby("store_name")[column].sum(),
+        "Chosen period": chosen.groupby("store_name")[column].sum(),
+    })
+    unit = "Customers (number)" if measure == "Customers" else f"{measure} ($)"
+    st.bar_chart(by_store, horizontal=True, stack=False, x_label="Store", y_label=unit,
+                 color=["#b8bec7", "#257de0"], height=400)
+    st.caption("How to read it: blue is your chosen period and grey is a year earlier. "
+               "A longer bar means a higher total.")
+
+    # Map: a bigger circle means a higher total
+    st.subheader(f"Where the stores are, sized by {measure.lower()}")
+    totals = chosen.groupby("store_name", as_index=False)[column].sum()
+    places = store_info.merge(totals, on="store_name")
+    biggest = max(places[column].max(), 1)
+    places["circle"] = 200 + 1000 * places[column] / biggest
+    st.map(places, latitude="latitude", longitude="longitude", size="circle")
+    st.caption("How to read it: each circle is a store, and a bigger circle "
+               "means a higher total in the chosen period.")
+               
