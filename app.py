@@ -126,7 +126,29 @@ with overview:
     places = store_info.merge(totals, on="store_name")
     biggest = max(places[column].max(), 1)
     places["circle"] = 200 + 1000 * places[column] / biggest
-    st.map(places, latitude="latitude", longitude="longitude", size="circle")
+    st.map(places, latitude="latitude", longitude="longitude", size="circle", zoom=9)
     st.caption("How to read it: each circle is a store, and a bigger circle "
                "means a higher total in the chosen period.")
-               
+
+with trends:
+    st.header("How have the stores moved over time?")
+    step = st.radio("Add up by", ["Day", "Week", "Month"], index=1, horizontal=True)
+
+    # One row per day, one column per store
+    daily = chosen.pivot(index="date", columns="store_name", values=column)
+    daily = daily.rename_axis(index="Date", columns=None)
+
+    if step == "Day":
+        over_time = daily
+    elif step == "Week":
+        over_time = daily.resample("W-MON", label="left", closed="left").sum(min_count=1)
+    else:
+        over_time = daily.resample("MS").sum(min_count=1)
+
+    st.subheader(f"{measure} per {step.lower()}, by store")
+    st.line_chart(over_time, x_label="Date", y_label=unit, height=450)
+    st.caption("How to read it: each line is one store, and zero means the store was closed. "
+               "The first and last points can be low if your dates cut a week or month short.")
+
+    with st.expander("See the numbers"):
+        st.dataframe(over_time.round(0))
