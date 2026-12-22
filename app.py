@@ -8,6 +8,12 @@ st.set_page_config(page_title="Gull & Grind sales", layout="wide")
 @st.cache_data
 def load_sales():
     sales = pd.read_csv("data/gull_grind_daily_sales.csv", parse_dates=["date"])
+    # Remember which temperatures were missing, for the About the data tab
+    sales["temp_missing"] = sales["temp_high_c"].isna()
+    # Weather is the same at every store, so fill in one list of daily highs.
+    # A missing high becomes the average of the day before and the day after.
+    daily_high = sales.drop_duplicates("date").set_index("date")["temp_high_c"].interpolate()
+    sales["temp_high_c"] = sales["date"].map(daily_high)
     return sales
 
 
@@ -197,4 +203,64 @@ with patterns:
                     "set the dates to 2022-01-01 to 2025-12-31.")
 
         st.dataframe(averages.round(0))
-        
+
+@st.cache_data
+def load_sales():
+    sales = pd.read_csv("data/gull_grind_daily_sales.csv", parse_dates=["date"])
+    # Remember which temperatures were missing, for the About the data tab
+    sales["temp_missing"] = sales["temp_high_c"].isna()
+    # Weather is the same at every store, so fill in one list of daily highs.
+    # A missing high becomes the average of the day before and the day after.
+    daily_high = sales.drop_duplicates("date").set_index("date")["temp_high_c"].interpolate()
+    sales["temp_high_c"] = sales["date"].map(daily_high)
+    return sales
+
+def percent_difference(days, is_special, keys):
+    """Compare special days with other days that share the same keys, such as month."""
+    columns = list(MEASURES.values())
+    special = days.loc[is_special].groupby(["store_name"] + keys)[columns].mean()
+    usual = days.loc[~is_special].groupby(["store_name"] + keys)[columns].mean()
+    difference = (special / usual - 1) * 100
+    difference = difference.groupby("store_name").mean().dropna()
+    difference.columns = list(MEASURES)
+    return difference.rename_axis("Store")
+
+with weather:
+    st.header("How much does the weather matter?")
+    low, high = st.slider("Only use days with a high between (°C)", -15, 35, (-15, 35))
+    days = open_days.loc[open_days["temp_high_c"].between(low, high)].copy()
+
+    if days.empty:
+        st.info("No open days match. Widen the temperature range or the dates.")
+    else:
+        # Scatter chart, one store at a time
+        store = st.selectbox("Store to look at", stores)
+        days["Day type"] = "Dry"
+        days.loc[days["precip_mm"] >= 1, "Day type"] = "Rain or snow"
+        st.subheader(f"{measure} and temperature: {store}")
+        st.scatter_chart(
+            days.loc[days["store_name"] == store],
+            x="temp_high_c", y=column, color="Day type",
+            x_label="Daily high (°C)", y_label=unit, height=450,
+        )
+        st.caption("How to read it: each dot is one open day. If the dots climb to the right, "
+                   "this store sells more on warm days.")
+        if store == "Brock University Campus":
+            st.caption("Brock is quieter on warm days because students leave for the summer, "
+                       "not because of the heat.")
+
+        # Rainy days against dry days in the same month
+        rain = percent_difference(days, days["precip_mm"] >= 1, ["Month"])
+        st.subheader(f"{measure} on rainy days, compared with dry days")
+        st.bar_chart(rain[measure], x_label="Store", y_label="Difference from dry days (%)")
+        st.caption("How to read it: -20 means the store sells 20% less on days with at least "
+                   "1 mm of rain or snow than on dry days in the same month.")
+
+        # Which products depend on warm weather?
+        usual_high = days.groupby("Month")["temp_high_c"].transform("mean")
+        warm = percent_difference(days, days["temp_high_c"] > usual_high, ["Month"])
+        st.subheader("Warmer-than-usual days, by product")
+        st.dataframe(warm.style.format("{:+.0f}%"))
+        st.caption("How to read it: +20% means days warmer than the month's average sell "
+                   "20% more than the cooler days of that month.")
+
