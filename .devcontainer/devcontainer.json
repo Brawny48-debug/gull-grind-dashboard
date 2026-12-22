@@ -1,0 +1,7 @@
+{
+  "name": "Gull & Grind dashboard",
+  "image": "mcr.microsoft.com/devcontainers/universal:linux",
+  "remoteEnv": {
+    "PATH": "${containerEnv:PATH}:/home/codespace/.local/bin"
+  }
+}
