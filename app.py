@@ -1,6 +1,8 @@
 import pandas as pd
 import streamlit as st
 
+from forecast_model import fit_models, forecast_calendar, typical_weather
+
 st.set_page_config(page_title="Gull & Grind sales", layout="wide")
 
 
@@ -307,3 +309,89 @@ with efficiency:
             st.dataframe(promo.style.format("{:+.0f}%"))
             st.info("One year has few promotion days, so choose all four years for a steadier "
                     "answer. These are sales, not profit: the data does not include costs.")
+
+@st.cache_resource
+def get_models():
+    """Fit the five regressions once, then reuse them."""
+    return fit_models(sales)
+
+
+calendar = pd.read_csv("data/gull_grind_calendar_2026.csv", parse_dates=["date"])
+
+
+def add_up(days, values, step):
+    """Weekly (Monday to Sunday) or monthly totals."""
+    if step == "Month":
+        return values.groupby(days["date"].dt.month_name(), sort=False).sum()
+    monday = days["date"] - pd.to_timedelta(days["date"].dt.day_of_week, unit="D")
+    return values.groupby(monday).sum()
+
+with forecast:
+    st.header("What should we expect in 2026?")
+    st.write("Choose stores in the sidebar. The sidebar's dates and measure do not apply here: "
+             "this tab always compares total sales in 2025 and 2026.")
+    forecast_step = st.radio("Show totals by", ["Week", "Month"], horizontal=True)
+
+    st.subheader("What if the summer is different?")
+    left, right = st.columns(2)
+    warmer = left.slider("June to August temperature, compared with usual (°C)",
+                         -4.0, 4.0, 0.0, 0.5)
+    rainy_days = right.slider("Share of June to August days with rain (usual is 39%)", 10, 80, 39)
+
+    models = get_models()
+    plan = calendar.copy()
+    plan["typical"] = forecast_calendar(models, calendar, typical_weather(sales))
+    plan["your_summer"] = forecast_calendar(
+        models, calendar, typical_weather(sales, warmer, rainy_days / 39)
+    )
+    plan = plan.loc[plan["store_name"].isin(stores)]
+    actual = sales.loc[(sales["date"].dt.year == 2025) & sales["store_name"].isin(stores)]
+
+    total_2025 = actual["total_sales"].sum()
+    total_2026 = plan["typical"].sum()
+    total_summer = plan["your_summer"].sum()
+    box1, box2, box3 = st.columns(3)
+    box1.metric("2025 actual ($)", f"{total_2025:,.0f}")
+    box2.metric("2026 forecast, typical weather ($)", f"{total_2026:,.0f}",
+                f"{(total_2026 / total_2025 - 1) * 100:+.1f}% vs 2025")
+    box3.metric("2026 forecast, your summer ($)", f"{total_summer:,.0f}",
+                f"{(total_summer / total_2026 - 1) * 100:+.1f}% vs typical weather")
+
+    # Line up 2025 with 2026. The matching week is 52 weeks later.
+    last_year = add_up(actual, actual["total_sales"], forecast_step)
+    if forecast_step == "Week":
+        last_year.index = last_year.index + pd.Timedelta(weeks=52)
+    comparison = pd.DataFrame({
+        "2025 actual": last_year,
+        "2026 forecast": add_up(plan, plan["typical"], forecast_step),
+        "2026 with your summer": add_up(plan, plan["your_summer"], forecast_step),
+    })
+    if forecast_step == "Month":
+        comparison = comparison.reindex(MONTHS)
+
+    st.subheader(f"Total sales per {forecast_step.lower()}, 2025 and 2026")
+    chart_lines = comparison.copy()
+    if warmer == 0 and rainy_days == 39:
+        chart_lines = chart_lines.drop(columns="2026 with your summer")
+    if forecast_step == "Month":
+        chart_lines.index = pd.date_range("2026-01-01", periods=12, freq="MS")
+    st.line_chart(chart_lines, x_label="Date in 2026", y_label="Total sales ($)", height=450,
+                  color=["#8a919c", "#257de0", "#f47230"][:len(chart_lines.columns)])
+    st.caption("How to read it: grey is 2025, and blue is the forecast for the matching "
+               f"{forecast_step.lower()} of 2026. An orange line appears when you move a slider.")
+
+    comparison["Change from 2025 (%)"] = (
+        comparison["2026 forecast"] / comparison["2025 actual"] - 1
+    ) * 100
+    if forecast_step == "Week":
+        comparison.index = comparison.index.strftime("%Y-%m-%d")
+    comparison = comparison.rename_axis(
+        "Month" if forecast_step == "Month" else "Week starting"
+    )
+    st.dataframe(comparison.style.format("{:,.0f}", na_rep="-").format(
+        "{:+.1f}", subset="Change from 2025 (%)", na_rep="-"))
+
+    st.info("About the price increase: we took past price increases out of the history before "
+            "measuring growth. The forecast uses today's prices and adds 3% from 1 April 2026 "
+            "only, so the increase is counted once.")
+
