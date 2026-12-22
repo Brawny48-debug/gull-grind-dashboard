@@ -15,6 +15,8 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+If the terminal says `streamlit: command not found`, run `python -m streamlit run app.py` instead.
+
 ## How to use each page
 
 Choose stores, dates and a measure in the sidebar.
