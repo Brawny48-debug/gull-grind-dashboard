@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from forecast_model import fit_models, forecast_calendar, typical_weather
+from forecast_model import (add_weather, fit_models, forecast_calendar, forecast_range,
+                            make_forecast, test_forecast, typical_weather)
 
 st.set_page_config(page_title="Gull & Grind sales", layout="wide")
 
@@ -395,3 +396,55 @@ with forecast:
             "measuring growth. The forecast uses today's prices and adds 3% from 1 April 2026 "
             "only, so the increase is counted once.")
 
+@st.cache_data
+def get_test_errors():
+    """Average weekly error when the most recent sales are hidden from the model."""
+    older_stores = test_forecast(sales, ["S01", "S02", "S03", "S04"], "2024-12-31")
+    falls_store = test_forecast(sales, ["S05"], "2025-09-30")
+    return pd.concat([older_stores, falls_store])
+
+
+with forecast:
+    # --- Plan one day ---
+    st.header("Plan a day")
+    st.write("Enter the weather you expect, then press the button.")
+    col1, col2 = st.columns(2)
+    with col1:
+        plan_store = st.selectbox("Store to plan", stores)
+        plan_date = st.date_input("Day to plan", pd.Timestamp("2026-07-04"),
+                                  min_value=pd.Timestamp("2026-01-01"),
+                                  max_value=pd.Timestamp("2026-12-31"))
+        plan_high = st.number_input("Expected high (°C)", -20, 34, 26)
+        plan_rain = st.number_input("Expected rain or snow (mm)", 0, 50, 0)
+        pressed = st.button("Generate forecast")
+    with col2:
+        if pressed:
+            day = calendar.loc[(calendar["store_name"] == plan_store)
+                               & (calendar["date"] == pd.Timestamp(plan_date))].copy()
+            if day["open"].iloc[0] == 0:
+                st.info("This store is planned to be closed on that day.")
+            else:
+                day["temp_high_c"] = plan_high
+                day["precip_mm"] = plan_rain
+                day_sales = make_forecast(models, add_weather(day)).iloc[0]
+                range_low, range_high = forecast_range(models, day)
+                st.metric("Expected total sales ($)", f"{day_sales:,.0f}")
+                st.write(f"Most days like this should land between {range_low:,.0f} "
+                         f"and {range_high:,.0f} dollars.")
+
+    # --- How well does the model fit? ---
+    st.header("How far can we trust the forecast?")
+    names = calendar.drop_duplicates("store_id").set_index("store_id")["store_name"]
+    fit = pd.DataFrame({
+        "Store": names,
+        "R-squared": pd.Series({store: model.rsquared for store, model in models.items()}),
+        "Average weekly error in the test (%)": get_test_errors(),
+    }).set_index("Store")
+    st.dataframe(fit.style.format({"R-squared": "{:.2f}",
+                                   "Average weekly error in the test (%)": "{:.1f}"}))
+    st.write("**R-squared** is the share of the ups and downs in daily sales that the model "
+             "explains, and 1.00 is perfect. **The test** hides 2025, forecasts it from earlier "
+             "years with typical weather, and measures the miss for each week. Niagara Falls is "
+             "too new for that, so only October to December 2025 was hidden.")
+    st.write("Port Dalhousie has the biggest error because its sales depend most on the weather, "
+             "which nobody can know a year ahead.")

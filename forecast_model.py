@@ -121,3 +121,35 @@ def forecast_calendar(models, calendar, weather):
     """Give each calendar day its typical weather, then forecast it."""
     days = calendar.join(weather, on=calendar["date"].dt.day_of_year.rename("day_of_year"))
     return make_forecast(models, days)
+
+def forecast_range(models, day):
+    """The range that one single day should fall in, 95% of the time."""
+    day = add_weather(add_columns(day))
+    store = day["store_id"].iloc[0]
+    # HC3 breaks down when a holiday was seen only once (as at Niagara Falls),
+    # so the range uses ordinary standard errors.
+    ordinary_model = models[store].model.fit()
+    table = ordinary_model.get_prediction(day).summary_frame(alpha=0.05)
+    growth = FALLS_GROWTH * day["years"].iloc[0] if store == "S05" else 0
+    price = day["price_level"].iloc[0]
+    low = np.exp(table["obs_ci_lower"].iloc[0] + growth) * price
+    high = np.exp(table["obs_ci_upper"].iloc[0] + growth) * price
+    return low, high
+
+
+def test_forecast(sales, store_ids, train_until, test_until="2025-12-31"):
+    """Hide the days after train_until, forecast them, and return the weekly % error."""
+    sales = sales.loc[sales["store_id"].isin(store_ids)]
+    known = sales.loc[sales["date"] <= train_until]
+    hidden = sales.loc[(sales["date"] > train_until) & (sales["date"] <= test_until)]
+    hidden = hidden.loc[(hidden["open"] == 0) | hidden["total_sales"].notna()].copy()
+
+    models = fit_models(known, last_day=train_until)
+    hidden["forecast"] = forecast_calendar(models, hidden, typical_weather(known))
+
+    hidden["week"] = hidden["date"].dt.to_period("W-SUN")
+    weekly = hidden.groupby(["store_id", "week"])[["total_sales", "forecast"]].sum()
+    weekly = weekly.loc[weekly["total_sales"] > 0]
+    error = (weekly["total_sales"] - weekly["forecast"]).abs() / weekly["total_sales"] * 100
+    return error.groupby("store_id").mean()
+    
