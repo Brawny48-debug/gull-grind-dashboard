@@ -264,3 +264,46 @@ with weather:
         st.caption("How to read it: +20% means days warmer than the month's average sell "
                    "20% more than the cooler days of that month.")
 
+with efficiency:
+    st.header("Are we running efficiently?")
+
+    if open_days.empty:
+        st.info("The chosen stores were closed on all of these dates.")
+    else:
+        # Add up each month first, then divide the totals
+        month_start = open_days["date"].dt.to_period("M").dt.to_timestamp()
+        monthly = open_days.groupby([month_start, "store_name"])[
+            ["total_sales", "customers", "staff_hours"]
+        ].sum()
+        per_customer = (monthly["total_sales"] / monthly["customers"]).unstack()
+        per_hour = (monthly["customers"] / monthly["staff_hours"]).unstack()
+
+        st.subheader("Sales per customer, by month")
+        st.line_chart(per_customer.asfreq("MS"), x_label="Month",
+                      y_label="Sales per customer ($)", height=400)
+        st.caption("How to read it: a higher line means each customer spends more. "
+                   "Summer rises because of ice cream.")
+
+        st.subheader("Customers per staff hour, by month")
+        st.line_chart(per_hour.asfreq("MS"), x_label="Month",
+                      y_label="Customers per staff hour (number)", height=400)
+        st.caption("How to read it: a higher line means busier staff. A very low point can "
+                   "mean too many hours were scheduled.")
+
+        # Promotion days against ordinary days: same store, year, month and weekday
+        st.subheader("Do promotion days pay off?")
+        plain = open_days.loc[
+            (open_days["Holiday"] == "Ordinary day") & (open_days["Festival"] == "Ordinary day")
+        ].copy()
+        plain["Year"] = plain["date"].dt.year
+        promo = percent_difference(plain, plain["promo"] == 1, ["Year", "Month", "Day of week"])
+        if promo.empty:
+            st.info("There are no promotion days to compare in this period.")
+        else:
+            st.bar_chart(promo[measure], x_label="Store",
+                         y_label="Difference from ordinary days (%)")
+            st.caption("How to read it: +10 means promotion days did 10% better than ordinary "
+                       "days on the same weekday in the same month and year.")
+            st.dataframe(promo.style.format("{:+.0f}%"))
+            st.info("One year has few promotion days, so choose all four years for a steadier "
+                    "answer. These are sales, not profit: the data does not include costs.")
