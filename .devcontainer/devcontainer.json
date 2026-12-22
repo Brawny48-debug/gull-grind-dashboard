@@ -2,6 +2,6 @@
   "name": "Gull & Grind dashboard",
   "image": "mcr.microsoft.com/devcontainers/universal:linux",
   "remoteEnv": {
-    "PATH": "${containerEnv:PATH}:/home/codespace/.local/bin"
+    "PATH": "${containerEnv:PATH}:/home/codespace/.local/lib/python3.14/site-packages/bin"
   }
 }
