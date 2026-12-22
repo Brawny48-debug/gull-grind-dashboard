@@ -64,6 +64,6 @@ To rebuild the forecast file, run `python make_forecast.py`.
 - **Missing sales (8 store-days)** are left blank. They are not treated as zero.
 - **Missing temperatures (7 dates)** are filled with the average of the day before and the day after.
 
-## AI-use statement
+### AI-Use Statement
 
-I used Claude (Claude Opus 5.6, by Anthropic). It suggested and tested the forecasting method, wrote the code, and drafted this README. I built the app from it step by step in Codespaces, checked the results at each step, and reviewed how each part works. I also used summaries of the course lectures to match the methods taught in class.
+I used Claude (Claude Opus 5.6, developed by Anthropic) to assist with selecting and testing the forecasting method, writing specific sections of the code where I encountered difficulties, particularly the forecasting component, and drafting this README. I also provided Claude with my existing code to help identify and correct errors, improve its structure, and refine its functionality to complete the dashboard within the given timeframe. I developed the application step by step using GitHub Codespaces, verified the results at each stage, and reviewed the code to ensure I understood how each component worked. Additionally, I referred to summaries of the course lectures to ensure that the methods used aligned with what was taught in class.
