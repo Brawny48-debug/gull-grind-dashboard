@@ -1,6 +1,6 @@
 import pandas as pd
 import streamlit as st
-
+from statsmodels.stats.diagnostic import acorr_breusch_godfrey, het_white
 from forecast_model import (add_weather, fit_models, forecast_calendar, forecast_range,
                             make_forecast, test_forecast, typical_weather)
 
@@ -448,3 +448,78 @@ with forecast:
              "too new for that, so only October to December 2025 was hidden.")
     st.write("Port Dalhousie has the biggest error because its sales depend most on the weather, "
              "which nobody can know a year ahead.")
+
+@st.cache_data
+def get_checks(store_id):
+    """p-values of the Breusch-Godfrey and White's tests for one store."""
+    model = get_models()[store_id]
+    serial_p = acorr_breusch_godfrey(model, nlags=7)[3]
+    spread_p = het_white(model.resid, model.model.exog)[3]
+    return serial_p, spread_p
+
+
+with forecast:
+    # --- Checks on what the model missed (the residuals) ---
+    with st.expander("Technical checks on the model"):
+        check_store = st.selectbox("Store to check", list(names))
+        check_id = names[names == check_store].index[0]
+        model = models[check_id]
+        residuals = pd.DataFrame({"Date": sales["date"], "Miss": model.resid}).dropna()
+        st.subheader(f"What the model missed: {check_store}")
+        st.scatter_chart(residuals, x="Date", y="Miss", x_label="Date",
+                         y_label="Miss (0.1 is about 10%)", height=400)
+        st.caption("How to read it: each dot is one day. A healthy model scatters its dots "
+                   "evenly around zero, with no waves or patterns.")
+
+        serial_p, spread_p = get_checks(check_id)
+        st.write(f"**Breusch-Godfrey test** (is a miss followed by a similar miss?): "
+                 f"p = {serial_p:.3f}, {'pass' if serial_p >= 0.05 else 'warning'}")
+        st.write(f"**White's test** (are the misses equally wide everywhere?): "
+                 f"p = {spread_p:.3f}, {'pass' if spread_p >= 0.05 else 'warning'}")
+        st.write("A warning on White's test does not bias the forecast. We use robust (HC3) "
+                 "standard errors to allow for it.")
+        if st.checkbox("Show the full regression output"):
+            st.text(model.summary().as_text())
+
+with about:
+    st.header("About the data")
+    st.write(f"The history has {len(sales):,} rows: one for each store on each day from "
+             "1 January 2022 to 31 December 2025. The data is simulated and the company is "
+             "fictional. This tab covers all stores and dates, whatever you chose in the sidebar.")
+
+    st.subheader("Closed days")
+    closed = sales.loc[sales["open"] == 0]
+    st.write(f"Stores were closed on {len(closed):,} store-days, which the file records as zeros. "
+             "We leave them out of every average, because a closed day is not a slow day.")
+    day_counts = sales.groupby("store_name")["open"].agg(["sum", "size"])
+    st.dataframe(pd.DataFrame({
+        "Open days": day_counts["sum"],
+        "Closed days": day_counts["size"] - day_counts["sum"],
+    }).rename_axis("Store"))
+
+    st.subheader("Missing sales")
+    missing = sales.loc[(sales["open"] == 1) & sales["total_sales"].isna()]
+    st.write(f"On {len(missing)} open store-days, sales and customers were not recorded. We left "
+             "them blank, because a missing value is not a zero. Averages and the forecast skip "
+             "them, so a total that includes one of these days is slightly too low.")
+    st.dataframe(pd.DataFrame({
+        "Date": missing["date"].dt.strftime("%Y-%m-%d"),
+        "Store": missing["store_name"],
+    }), hide_index=True)
+
+    st.subheader("Missing temperatures")
+    no_temp = sales.loc[sales["temp_missing"]].drop_duplicates("date")
+    st.write(f"The daily high was missing on {len(no_temp)} dates. We filled each one with the "
+             "average of the day before and the day after.")
+    st.dataframe(pd.DataFrame({
+        "Date": no_temp["date"].dt.strftime("%Y-%m-%d"),
+        "Temperature we used (°C)": no_temp["temp_high_c"].round(1),
+    }), hide_index=True)
+
+    st.subheader("Unusual periods")
+    st.write("- **January to March 2022** was unusually quiet, so the forecast ignores it.\n"
+             "- **Downtown** lost about 14% of its sales around October 2024 and has not won "
+             "them back. The data does not say why.\n"
+             "- **Niagara Falls** opened on 17 May 2024 and took several months to build up.\n"
+             "- **Prices** seem to have risen around June 2022, March 2023, April 2024 and "
+             "May 2025, because sales per customer jumped at every store.")
