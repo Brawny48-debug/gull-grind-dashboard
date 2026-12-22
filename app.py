@@ -152,3 +152,49 @@ with trends:
 
     with st.expander("See the numbers"):
         st.dataframe(over_time.round(0))
+
+# --- Open days with recorded sales: the only days that belong in an average ---
+open_days = chosen.loc[(chosen["open"] == 1) & chosen["total_sales"].notna()].copy()
+open_days["Day of week"] = open_days["date"].dt.day_name()
+open_days["Month"] = open_days["date"].dt.month_name()
+open_days["Holiday"] = open_days["holiday"].fillna("Ordinary day")
+open_days["Festival"] = open_days["event"].fillna("Ordinary day")
+open_days["Brock session"] = open_days["brock_session"].str.replace("_", " ").str.capitalize()
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December"]
+with patterns:
+    st.header("When are we busy, and when are we quiet?")
+    view = st.radio(
+        "Compare by",
+        ["Day of week", "Month", "Holiday", "Festival", "Brock session"],
+        horizontal=True,
+    )
+
+    if open_days.empty:
+        st.info("The chosen stores were closed on all of these dates.")
+    else:
+        averages = open_days.pivot_table(
+            index=view, columns="store_name", values=column, aggfunc="mean"
+        )
+        averages = averages.rename_axis(columns=None)
+
+        # Put days and months in calendar order, not alphabetical order
+        if view == "Day of week":
+            averages = averages.reindex([day for day in WEEKDAYS if day in averages.index])
+        if view == "Month":
+            averages = averages.reindex([month for month in MONTHS if month in averages.index])
+
+        st.subheader(f"Average {measure.lower()} per open day, by {view.lower()}")
+        st.bar_chart(averages, stack=False, sort=False, x_label=view,
+                     y_label=f"Average per open day: {unit}", height=450)
+        st.caption("How to read it: a taller bar means a busier average day. "
+                   "Closed days are left out, because a closed day is not a slow day. "
+                   "In the table, None means the store had no open days of that kind.")
+        if view in ["Holiday", "Festival"]:
+            st.info("One year has very few of these days. For a fairer picture, "
+                    "set the dates to 2022-01-01 to 2025-12-31.")
+
+        st.dataframe(averages.round(0))
+        
